@@ -257,18 +257,18 @@ function skillBonus(g, ch, x) {
     case 'c01': return g.prevBooth[ch.id] === bid ? flex() : [];
     case 'c02': return has('gallery', 'stage') ? flex() : [];
     case 'c03': return isBuilt(g, 'audio') ? flex() : [];
-    case 'c04': return has('story', 'gallery') ? flex() : [];
+    case 'c04': return has('story', 'escape') ? flex() : [];
     case 'c05': return members.length >= CONFIG.c05Members ? flex() : [];
     case 'c06': return isBuilt(g, 'speech') ? flex() : [];
-    case 'c08': return pickN(2, ['make', 'idea']);
-    case 'c09': return has('stage', 'cafe') ? flex() : [];
+    case 'c08': return pickN(2, ['make', 'idea', 'care']);
+    case 'c09': return has('stage', 'story') ? flex() : [];
     case 'c10': return (rem0.logic || 0) >= 2 ? one('logic') : [];
     case 'c11': return has('stage', 'cafe') ? flex() : [];
     case 'c12': return members.length >= 2 ? flex() : [];
     case 'c14': return left >= CONFIG.c14Left ? flex() : [];
     case 'c15': return has('lab', 'escape') ? one('logic') : [];
     case 'c16': return has('gallery', 'story') ? flex() : [];
-    case 'c17': return (rem0.idea || 0) > 0 ? flex() : [];
+    case 'c17': return (rem0.idea || 0) > 0 ? pickN(2) : [];
     case 'c18': return pickN(Math.min(CONFIG.c18Cap, members.length - 1));
     default: return [];
   }

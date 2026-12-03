@@ -18,6 +18,8 @@ const costIdx = args.indexOf('--costs'); // 例：--costs 3,3,3,3,3,2,2,2,3,3（
 if (costIdx >= 0) args[costIdx + 1].split(',').forEach((v, i) => { SUPPORT_BY_TAG[Object.keys(TAGS)[i]].cost = Number(v); });
 const usesIdx = args.indexOf('--uses'); // 例：--uses c01=3,c02=99（專長技每局次數上限；99＝不限）
 if (usesIdx >= 0) for (const kv of args[usesIdx + 1].split(',')) { const [k, v] = kv.split('='); CONFIG.skillUses[k] = Number(v); }
+const needsIdx = args.indexOf('--needs'); // 調參用：--needs lab:idea=1,story:care=1（在該展區加／減代幣需求）
+if (needsIdx >= 0) for (const kv of args[needsIdx + 1].split(',')) { const [bt, v] = kv.split('='); const [b, t] = bt.split(':'); const need = BOOTH_BY_ID[b].needs; need[t] = (need[t] || 0) + Number(v); if (need[t] <= 0) delete need[t]; }
 const ONLY_CHARS = args.includes('--only-chars'); // 只跑標準難度（買支持）並輸出角色表，調參用
 const cfgIdx = args.indexOf('--cfg');
 if (cfgIdx >= 0) for (const kv of args[cfgIdx + 1].split(',')) { const [k, v] = kv.split('='); CONFIG[k] = Number(v); }

@@ -46,10 +46,10 @@ const ui = {
   flipped: new Set(), justFlipped: null,
   logItems: [], logCursor: 0,
   reveal: null, tut: { step: 0, next: 'home' },
-  idle: null, note: '', focus: null, anim: null,
+  idle: null, confirm: false, note: '', focus: null, anim: null,
 };
 
-const REVEAL_MS = 800;
+const REVEAL_MS = 400; // 逐展區揭示：每個展區（含其貢獻、進度、完成）一次顯示
 const $app = document.getElementById('app');
 const $live = document.getElementById('sr-live');
 
@@ -98,11 +98,27 @@ function autoSelect() {
   ui.selected = g.phase === 'assign' ? (g.team.find(c => !g.assign[c]) ?? null) : null;
 }
 function resetAll() {
-  clearReveal(); ui.game = null; ui.idle = null; ui.selected = null; ui.note = '';
+  clearReveal(); ui.game = null; ui.idle = null; ui.confirm = false; ui.selected = null; ui.note = '';
   go('home');
 }
 function phaseKey(g) { return ui.reveal ? 'resolving' : g.phase; }
+/** 畫面上顯示的支持點：翻牌前不先洩漏「家長志工」等事件帶來的加點；結算動畫中顯示結算前的點數 */
+function shownPoints(g) {
+  if (ui.reveal) return ui.reveal.pointsBefore;
+  if (g.phase === 'challenge') return g.points - g.today.cards.reduce((a, c, i) => a + (!ui.flipped.has(i) && c.points ? c.points : 0), 0);
+  return g.points;
+}
 
+/** 把結算紀錄分成「一個展區一組」：貢獻 → 進度 →（完成）；最後的支持點紀錄自成一組 */
+function groupEntries(entries) {
+  const groups = []; let cur = [];
+  entries.forEach((e, i) => {
+    cur.push(i);
+    if (e.kind === 'done' || (e.kind === 'booth' && entries[i + 1]?.kind !== 'done')) { groups.push(cur); cur = []; }
+  });
+  if (cur.length) groups.push(cur);
+  return groups;
+}
 function doResolve() {
   const g = ui.game;
   if (!E.canResolve(g)) return;
@@ -110,7 +126,7 @@ function doResolve() {
   const pointsBefore = g.points;
   const { entries } = E.resolveDay(g);
   ui.logCursor = g.log.length; // 結算紀錄改由逐步揭示加入
-  ui.reveal = { entries, idx: 0, before, pointsBefore, timer: null };
+  ui.reveal = { entries, groups: groupEntries(entries), gi: 0, shown: 0, before, pointsBefore, timer: null };
   ui.selected = null;
   Audio.play('click');
   if (ui.settings.reduce) { finishReveal(true); return; }
@@ -120,21 +136,27 @@ function scheduleReveal() {
   const r = ui.reveal; if (!r) return;
   r.timer = setTimeout(() => stepReveal(), REVEAL_MS);
 }
+function pushEntry(e) { ui.logItems.push({ day: ui.game.day, kind: e.kind, text: e.text }); }
 function stepReveal() {
   const r = ui.reveal; if (!r) return;
-  const e = r.entries[r.idx]; r.idx++;
-  if (e) { ui.logItems.push({ day: ui.game.day, kind: e.kind, text: e.text }); announce(e.text); Audio.play(e.kind === 'done' ? 'complete' : e.kind === 'penalty' ? 'penalty' : e.kind === 'contrib' ? 'contrib' : e.kind === 'bonus' ? 'buy' : 'click'); }
-  ui.anim = { pulse: e?.snap?.booth || null };
-  if (r.idx >= r.entries.length) { finishReveal(false); return; }
+  const grp = r.groups[r.gi++] || [];
+  const es = grp.map(i => r.entries[i]);
+  es.forEach(pushEntry); r.shown += es.length;
+  if (es.length) {
+    announce(es.map(e => e.text).join(' '));
+    const kinds = es.map(e => e.kind);
+    Audio.play(kinds.includes('done') ? 'complete' : kinds.includes('penalty') ? 'penalty' : kinds.includes('contrib') ? 'contrib' : kinds.includes('bonus') ? 'buy' : 'click');
+  }
+  ui.anim = { pulse: [...es].reverse().find(e => e.snap)?.snap.booth || null };
+  if (r.gi >= r.groups.length) { finishReveal(false); return; }
   render(); scheduleReveal();
 }
 function finishReveal(instant) {
   const r = ui.reveal; if (!r) return;
   if (r.timer) clearTimeout(r.timer);
-  if (instant) { // 一次顯示全部
-    for (; r.idx < r.entries.length; r.idx++) ui.logItems.push({ day: ui.game.day, kind: r.entries[r.idx].kind, text: r.entries[r.idx].text });
-    announce(r.entries.map(e => e.text).join(' '));
-  } else for (; r.idx < r.entries.length; r.idx++) ui.logItems.push({ day: ui.game.day, kind: r.entries[r.idx].kind, text: r.entries[r.idx].text });
+  const rest = r.entries.slice(r.shown);
+  rest.forEach(pushEntry);
+  if (instant) announce(r.entries.map(e => e.text).join(' '));
   ui.reveal = null; ui.anim = null;
   const g = ui.game;
   announce(g.over ? '第 6 天結算完成，請查看畢展結果。' : `第 ${g.day} 天結算完成。`);
@@ -154,6 +176,12 @@ function nextDay() {
 /* ============ 動作 ============ */
 const actions = {
   home: () => resetAll(),
+  resetAsk: () => { // 進行中的遊戲先二次確認，避免誤觸（展覽現場很常發生）
+    if (ui.game && !ui.game.over) { ui.confirm = true; ui.focus = '#confirm-no'; render(); } else resetAll();
+  },
+  confirmYes: () => { ui.confirm = false; resetAll(); },
+  confirmNo: () => { ui.confirm = false; ui.focus = '[data-fk="resetAsk:"]'; render(); },
+  showLog: () => { const el = document.getElementById('log-h'); if (el) { el.setAttribute('tabindex', '-1'); el.scrollIntoView({ block: 'start', behavior: ui.settings.reduce ? 'auto' : 'smooth' }); el.focus({ preventScroll: true }); } },
   quick: () => quickStart(),
   setup: () => { if (ui.setup.team.length !== 4) ui.setup.team = E.randomTeam(); go('setup'); },
   tutorial: () => { ui.tut = { step: 0, next: ui.view === 'home' ? 'home' : ui.view }; go('tutorial'); },
@@ -201,12 +229,12 @@ const actions = {
     if (E.assign(g, cid, bid)) {
       Audio.play('assign');
       const bl = E.blockersFor(g, cid, bid);
-      announce(`${nameOf(cid)}已安排到${boothName(bid)}。${bl.length ? '提醒：此處有障礙會影響他的貢獻。' : ''}`);
+      announce(`${nameOf(cid)}已安排到${boothName(bid)}。${bl.length ? `提醒：此處的環境障礙會擋住${nameOf(cid)}的參與。` : ''}`);
       ui.selected = g.team.find(c => !g.assign[c]) ?? null; ui.note = '';
     }
     ui.focus = ui.selected ? `[data-fk="select:${ui.selected}"]` : '#resolve-btn'; render();
   },
-  rest: () => { const g = ui.game; if (E.assign(g, 'c07', 'rest')) { Audio.play('assign'); announce('思妍選擇休息，結算時 +2 支持點。'); ui.selected = g.team.find(c => !g.assign[c]) ?? null; } render(); },
+  rest: () => { const g = ui.game; if (E.assign(g, 'c07', 'rest')) { Audio.play('assign'); announce(`尊重${nameOf('c07')}的休息安排，結算時團隊 +${D.CONFIG.restPoints} 支持點。`); ui.selected = g.team.find(c => !g.assign[c]) ?? null; } render(); },
   unassign: (id) => { E.assign(ui.game, id, null); ui.selected = id; Audio.play('click'); render(); },
   repeat: () => { E.repeatAssign(ui.game); ui.selected = ui.game.team.find(c => !ui.game.assign[c]) ?? null; Audio.play('assign'); render(); },
   resolve: () => doResolve(),
@@ -243,7 +271,7 @@ function topbar() {
     <div class="brand"><span class="brand-mark" aria-hidden="true">🏫</span><span class="brand-text"><strong>${esc(T.title)}</strong><small>${esc(T.subtitle)}・Expo Together</small></span></div>
     <div class="settings" role="group" aria-label="設定">
       ${tg('big', U('settings.fontLarge', '字級放大'), '🔠')}${tg('contrast', U('settings.highContrast', '高對比'), '◐')}${tg('reduce', U('settings.reduceMotion', '減少動態'), '🐢')}${tg('sound', U('settings.sound', '音效'), s.sound ? '🔊' : '🔇')}
-      ${ui.view !== 'home' ? `<button class="btn btn-danger btn-sm" ${A('home')}><span aria-hidden="true">↺</span> ${esc(T.reset)}</button>` : ''}
+      ${ui.view !== 'home' ? `<button class="btn btn-danger btn-sm" ${A('resetAsk')}><span aria-hidden="true">↺</span> ${esc(T.reset)}</button>` : ''}
     </div>
   </header>`;
 }
@@ -301,13 +329,12 @@ function viewRules() {
     </div>
     <section class="panel rule-data" aria-labelledby="rd-h"><h2 id="rd-h">本版數值與細節</h2>
       <ul class="plain-list">
-        <li><b>難度：</b>輕鬆（完成 3 展區）、標準（完成 4 展區）、挑戰（完成 4 展區，每天多 1 張一定是障礙的卡，且障礙更棘手）。</li>
+        <li><b>難度：</b>輕鬆（完成 3 展區）、標準（完成 4 展區）、挑戰（完成 4 展區，每天多 1 張一定是障礙的卡，障礙還會讓展區本日少 ${D.DIFFICULTIES.hard.penaltyBonus} 個代幣）。</li>
         <li><b>支持點：</b>開局 ${D.CONFIG.startPoints} 點，每天結束 +${D.CONFIG.dayEndPoints} 點。商店展示 ${D.CONFIG.shopSize} 張支持卡，每天會換 1 張。</li>
-        <li><b>展區障礙：</b>放在某個未完成展區，持續到被支持排除或展區完成。該展區本日有效進度 −${D.CONFIG.boothBarrierPenalty}；若隊員需要該支持，他在那裡的貢獻 −${D.CONFIG.charPenalty}（最少 0）。</li>
-        <li><b>全校障礙：</b>不屬於任何展區，每天讓「本日進度最多的展區」有效進度 −${D.CONFIG.schoolBarrierPenalty}，需要該支持的隊員無論在哪個展區貢獻都 −${D.CONFIG.charPenalty}。</li>
-        <li><b>通用設計紅利：</b>每張已建置的支持，每天結算時為「有人在場、且仍需要該代幣」的一個展區 +${D.CONFIG.bonusPerSupport}（優先剩餘需求最多者）。</li>
-        <li><b>貢獻：</b>只算展區還需要的代幣種類，多的浪費；專長技在障礙扣減之後才加上。</li>
-        <li><b>共好指數：</b>完成展區 ×10 ＋ 支持數 ×5 ＋ 未被障礙阻擋的貢獻次數。</li>
+        <li><b>環境障礙：</b>展區障礙放在某個未完成展區，持續到被支持排除或展區完成；全校障礙在任何展區都有效，直到被排除。障礙會擋住需要該支持的同學，讓這位同學在那裡的貢獻 −${D.CONFIG.charPenalty}（最少 0）；建置支持後，大家都能全力發揮。</li>
+        <li><b>通用設計紅利：</b>每張已建置的支持，每天結算時為「有人在場、且仍需要該代幣」的一個展區 +${D.CONFIG.bonusPerSupport}（優先剩餘需求最多者）。每天最多 ${D.CONFIG.bonusCapPerDay} 個紅利生效，依建置順序，用不上的順延給下一張；所以不必把所有點數都花光，挑對隊員需要的支持更重要。</li>
+        <li><b>貢獻：</b>只算展區還需要的代幣種類，多的浪費；專長技在障礙擋住參與之後才加上。</li>
+        <li><b>共好指數：</b>完成展區 ×10 ＋ 支持數 ×5 ＋ 未被障礙擋住的貢獻次數。</li>
         <li><b>共好事件：</b>${D.EVENTS.map(e => `${esc(eventT(e.id).title)}（${esc(e.rule)}）`).join('；')}。</li>
       </ul>
       <h3>展區需求</h3><div class="table-wrap"><table class="tbl"><tbody>${needsRows}</tbody></table></div>
@@ -379,14 +406,17 @@ function viewSetup() {
 function viewBooth(bid) {
   const g = ui.game, r = ui.reveal;
   if (r) {
-    for (let k = r.idx - 1; k >= 0; k--) { const sn = r.entries[k].snap; if (sn && sn.booth === bid) return { progress: sn.progress, done: sn.done }; }
+    for (let k = r.shown - 1; k >= 0; k--) { const sn = r.entries[k].snap; if (sn && sn.booth === bid) return { progress: sn.progress, done: sn.done }; }
     return r.before[bid];
   }
   return { progress: g.booths[bid].progress, done: g.booths[bid].done };
 }
-const barrierEffect = (b) => b.scope === 'school'
-  ? `全校：每天讓進度最多的展區 −${D.CONFIG.schoolBarrierPenalty + D.DIFFICULTIES[ui.game.difficulty].penaltyBonus}；需要「${supportT(b.tag).title}」的隊員貢獻 −${D.CONFIG.charPenalty}`
-  : `該展區本日進度 −${D.CONFIG.boothBarrierPenalty + D.DIFFICULTIES[ui.game.difficulty].penaltyBonus}；需要「${supportT(b.tag).title}」的隊員貢獻 −${D.CONFIG.charPenalty}`;
+const penOf = (scope) => (scope === 'school' ? D.CONFIG.schoolBarrierPenalty : D.CONFIG.boothBarrierPenalty) + D.DIFFICULTIES[ui.game.difficulty].penaltyBonus;
+const barrierEffect = (b) => {
+  const pen = penOf(b.scope), sup = `「${supportT(b.tag).title}」`;
+  const block = b.scope === 'school' ? `全校：在任何展區都會擋住需要${sup}的同學參與（−${D.CONFIG.charPenalty}）` : `會擋住在這個展區、需要${sup}的同學參與（−${D.CONFIG.charPenalty}）`;
+  return block + (pen > 0 ? (b.scope === 'school' ? `；每天也讓進度最多的展區少 ${pen} 個代幣` : `；該展區本日少 ${pen} 個代幣`) : '');
+};
 function affectedNames(g, b) { return g.team.filter(c => D.CHAR_BY_ID[c].needs.includes(b.tag)).map(nameOf); }
 
 function boothCard(g, bid, ph) {
@@ -397,7 +427,7 @@ function boothCard(g, bid, ph) {
   const barriers = E.boothBarriers(g, bid).filter(b => !hid.has(b.uid));
   const sel = ui.selected;
   const canAssign = ph === 'assign' && !v.done;
-  const warn = sel && canAssign ? E.blockersFor(g, sel, bid) : [];
+  const pv = sel && canAssign ? E.previewAssign(g, sel, bid) : null;
   const pulse = ui.anim?.pulse === bid;
   return `<article class="booth ${v.done ? 'is-done' : ''} ${pulse ? 'pulse' : ''} ${barriers.length ? 'has-barrier' : ''}" aria-labelledby="bt-${bid}" data-booth="${bid}" ${canAssign ? A('assignTo', bid).replace(/data-fk="[^"]*"/, '') : ''}>
     <header class="booth-head"><h3 id="bt-${bid}"><span class="booth-ico" aria-hidden="true">${def.icon}</span>${esc(def.name)}</h3>
@@ -407,7 +437,8 @@ function boothCard(g, bid, ph) {
     ${barriers.length ? `<ul class="bar-list" aria-label="這個展區的障礙">${barriers.map(b => `<li class="bar-tag"><span aria-hidden="true">🚧</span><span><b>${esc(barrierT(b.id).title)}</b><small>${D.TAGS[b.tag].icon} 需要：${esc(supportT(b.tag).title)}</small></span></li>`).join('')}</ul>` : ''}
     <div class="members" aria-label="已安排的隊員">${members.map(c => `<span class="member">${avatar(c)}${esc(nameOf(c))}${ph === 'assign' ? `<button class="x" ${A('unassign', c)} aria-label="取消${esc(nameOf(c))}的安排">✕</button>` : ''}</span>`).join('')}</div>
     ${canAssign ? `<button class="btn ${sel ? 'btn-primary' : 'btn-ghost'} booth-btn" ${A('assignTo', bid)} ${sel ? '' : 'aria-disabled="true"'}>${sel ? `派${esc(nameOf(sel))}到這裡` : '先選一位隊員'}</button>
-      ${warn.length ? `<p class="warn" role="note"><span aria-hidden="true">⚠️</span> 這裡的障礙會讓${esc(nameOf(sel))}貢獻 −${D.CONFIG.charPenalty}</p>` : ''}` : ''}
+      ${pv ? `<p class="preview" aria-label="預估結果">預估：可用 <b>+${pv.useful}</b>／浪費 <b>${pv.waste}</b></p>` : ''}
+      ${pv && pv.blockers.length ? `<p class="warn" role="note"><span aria-hidden="true">⚠️</span> 「${esc(pv.blockers.join('、'))}」擋住了${esc(nameOf(sel))}的參與（−${pv.removed}）</p>` : ''}` : ''}
   </article>`;
 }
 
@@ -438,12 +469,11 @@ function teamPanel(g, ph) {
         <div class="mate-meta"><span class="who">玩家 ${order[i]}</span>${status ? `<span class="status">${esc(status)}</span>` : ''}
           <span class="needs-line">${ch.needs.map(t => `<span class="tagchip ${g.built.includes(t) ? 'met' : ''}"><span aria-hidden="true">${D.TAGS[t].icon}</span>${esc(supportT(t).title)}${g.built.includes(t) ? '（已建置）' : ''}</span>`).join(' ')}</span>
           <span class="skill">${esc(chT(c).ability || `${ch.skill.name}：${ch.skill.desc}`)}</span>
-          ${c === 'c07' && ph === 'assign' ? `<button class="btn btn-sm btn-secondary" ${A('rest')} ${a === 'rest' ? 'aria-pressed="true"' : ''}><span aria-hidden="true">🛋️</span> 讓思妍${esc(T.rest)}（+2 ${esc(T.pts)}）</button>` : ''}</div>
+          ${c === 'c07' && ph === 'assign' ? `<button class="btn btn-sm btn-secondary" ${A('rest')} ${a === 'rest' ? 'aria-pressed="true"' : ''}><span aria-hidden="true">🛋️</span> 尊重${esc(nameOf('c07'))}的${esc(T.rest)}安排（團隊 +${D.CONFIG.restPoints} ${esc(T.pts)}）</button>` : ''}</div>
       </div>`;
     }).join('')}</div></details>`;
 }
-function shopPanel(g, ph) {
-  const pts = ui.reveal ? ui.reveal.pointsBefore : g.points;
+function shopCards(g, ph) {
   const can = ph === 'support';
   const card = (tag) => {
     const sp = D.SUPPORT_BY_TAG[tag], t = supportT(tag), cost = E.supportCost(g, tag);
@@ -452,12 +482,20 @@ function shopPanel(g, ph) {
     return `<article class="shopcard ${ui.anim?.buy === tag ? 'pop' : ''}" aria-labelledby="sh-${tag}">
       <header><span class="shop-ico" aria-hidden="true">${D.TAGS[tag].icon}</span><h3 id="sh-${tag}">${esc(t.title)}</h3><span class="cost" aria-label="費用 ${cost} 點">${cost}<small>${esc(T.pts)}</small></span></header>
       ${t.desc ? `<p class="sdesc">${esc(t.desc)}</p>` : ''}
-      <ul class="sfx"><li>🚧 排除「${esc(D.TAGS[tag].barrier)}」${hits ? `（場上 ${hits} 張）` : ''}</li><li>全隊每天：${tok(sp.bonus, '+' + D.CONFIG.bonusPerSupport)}</li>${who.length ? `<li>🧑‍🤝‍🧑 隊員需要：${esc(who.join('、'))}</li>` : ''}</ul>
+      <ul class="sfx"><li>🚧 排除「${esc(D.TAGS[tag].barrier)}」${hits ? `（場上 ${hits} 張）` : ''}</li><li>紅利：${tok(sp.bonus, '+' + D.CONFIG.bonusPerSupport)}（每天最多 ${D.CONFIG.bonusCapPerDay} 個紅利）</li>${who.length ? `<li>🧑‍🤝‍🧑 隊員需要：${esc(who.join('、'))}</li>` : ''}</ul>
       <button class="btn ${ok ? 'btn-primary' : 'btn-ghost'}" ${A('buy', tag)} ${ok ? '' : 'disabled'}>${ok ? `建置（−${cost}）` : can ? `點數不足（差 ${cost - g.points}）` : '建置階段才能購買'}</button></article>`;
   };
+  return `<div class="shop">${g.shop.map(card).join('')}</div>`;
+}
+function builtList(g) {
+  return `<div class="built"><h3>已建置的支持（${g.built.length}）</h3>${g.built.length ? `<ul class="built-list">${g.built.map(t => `<li><span aria-hidden="true">${D.TAGS[t].icon}</span> ${esc(supportT(t).title)} ${tok(D.TAGS[t].bonus, '+1')}</li>`).join('')}</ul><p class="muted">紅利每天最多 ${D.CONFIG.bonusCapPerDay} 個生效（依建置順序）。</p>` : '<p class="muted">還沒有。建置後永久有效，所有人都受益。</p>'}</div>`;
+}
+function shopPanel(g, ph) {
+  const pts = shownPoints(g);
+  // 建置階段的商店已直接放在流程面板內（首屏可見），這裡只列出已建置的支持，避免重複
+  if (ph === 'support') return `<details class="panel fold" open><summary><h2>已建置的支持</h2><span class="pts-inline" aria-label="${pts} 支持點">🪙 ${pts}</span></summary>${builtList(g)}</details>`;
   return `<details class="panel fold" open><summary><h2>支持商店</h2><span class="pts-inline" aria-label="${pts} 支持點">🪙 ${pts}</span></summary>
-    <div class="shop">${g.shop.map(card).join('')}</div>
-    <div class="built"><h3>已建置的支持（${g.built.length}）</h3>${g.built.length ? `<ul class="built-list">${g.built.map(t => `<li><span aria-hidden="true">${D.TAGS[t].icon}</span> ${esc(supportT(t).title)} ${tok(D.TAGS[t].bonus, '+1')}</li>`).join('')}</ul>` : '<p class="muted">還沒有。建置後永久有效，所有人都受益。</p>'}</div></details>`;
+    ${shopCards(g, ph)}${builtList(g)}</details>`;
 }
 function logPanel(g) {
   const today = ui.logItems;
@@ -471,6 +509,12 @@ function logPanel(g) {
   </section>`;
 }
 
+/** 結算時放在流程面板內的當日紀錄摘要：最近 3 行＋「看完整紀錄」 */
+function logSummary() {
+  const last = ui.logItems.slice(-3);
+  return `<div class="sumlog"><h3>今日紀錄摘要</h3><ol class="log small">${last.length ? last.map(e => `<li class="log-${e.kind}"><span class="lg-ico" aria-hidden="true">${LOG_ICON[e.kind] || '•'}</span><span class="sr-only">${LOG_LABEL[e.kind] || ''}：</span><span>${esc(e.text)}</span></li>`).join('') : '<li class="muted">紀錄即將出現…</li>'}</ol>
+    <button class="linkbtn" ${A('showLog')}>看完整紀錄</button></div>`;
+}
 function phasePanel(g, ph) {
   const total = g.today.cards.length, allFlipped = g.today.cards.every((_, i) => ui.flipped.has(i));
   const steps = [['challenge', '① 環境挑戰'], ['support', '② 建置支持'], ['assign', '③ 分派'], ['resolve', '④ 結算']];
@@ -485,7 +529,8 @@ function phasePanel(g, ph) {
         <button class="btn btn-primary" id="to-support" ${A('toSupport')} ${allFlipped ? '' : 'disabled'}>下一步：建置支持</button></div>`;
   } else if (ph === 'support') {
     body = `<h2 id="phase-title" tabindex="-1">建置支持（可略過）</h2>
-      <p class="hint">你有 <b>${g.points}</b> 點${g.today.discount ? '，本日費用 −1' : ''}。在下方商店挑支持卡：永久排除同類障礙，還讓全隊每天獲得紅利。</p>
+      <p class="hint">你有 <b>${g.points}</b> 點${g.today.discount ? '，本日費用 −1' : ''}。挑一張支持卡：永久排除同類障礙，還有每天的通用設計紅利（每天最多 ${D.CONFIG.bonusCapPerDay} 個生效）。</p>
+      ${shopCards(g, ph)}
       <div class="row-actions"><span class="grow"></span><button class="btn btn-primary" id="to-assign" ${A('toAssign')}>${g.points > 0 && g.shop.some(t => E.canBuy(g, t).ok) ? '完成建置，進入分派' : '進入分派'}</button></div>`;
   } else if (ph === 'assign') {
     const sel = ui.selected, idx = sel ? g.team.indexOf(sel) : -1, pl = idx >= 0 ? E.turnOrder(g.players)[idx] : null;
@@ -498,13 +543,15 @@ function phasePanel(g, ph) {
         <button class="btn btn-primary btn-lg" id="resolve-btn" ${A('resolve')} ${ready ? '' : 'disabled'}>${esc(U('buttons.endAssign', '完成安排'))}・開始結算</button></div>`;
   } else if (ph === 'resolving') {
     const r = ui.reveal;
-    body = `<h2 id="phase-title" tabindex="-1">結算中…（${Math.min(r.idx, r.entries.length)}/${r.entries.length}）</h2>
-      <p class="hint">看看每位同學做了什麼、哪裡被障礙影響，因果都記在右邊的紀錄裡。</p>
+    body = `<h2 id="phase-title" tabindex="-1">結算中…（${Math.min(r.gi, r.groups.length)}/${r.groups.length} 個展區）</h2>
+      <p class="hint">逐展區看看每位同學做了什麼、哪裡被障礙擋住了參與。</p>
+      ${logSummary()}
       <div class="row-actions"><span class="grow"></span><button class="btn btn-secondary" ${A('skipReveal')}>跳過動畫，直接看結果</button></div>`;
   } else { // resolved
     const done = E.completedCount(g);
     body = `<h2 id="phase-title" tabindex="-1">第 ${g.day} 天結算完成</h2>
       <p class="hint">目前完成 ${done} / ${g.target} 個展區（目標 ${g.target}）。${g.over ? '第 6 天已結束，來看畢展結果！' : '明天會有新的環境挑戰。'}</p>
+      ${logSummary()}
       <div class="row-actions"><span class="grow"></span><button class="btn btn-primary btn-lg" id="next-day" ${A('nextDay')}>${g.over ? '看畢展結果' : esc(fmt('進入第 {n} 天', { n: g.day + 1 }))}</button></div>`;
   }
   return `<section class="panel phase" aria-label="今日流程">${stepper}${body}</section>`;
@@ -512,7 +559,7 @@ function phasePanel(g, ph) {
 
 function viewGame() {
   const g = ui.game, ph = phaseKey(g);
-  const pts = ui.reveal ? ui.reveal.pointsBefore : g.points;
+  const pts = shownPoints(g);
   const done = D.BOOTH_IDS.filter(id => viewBooth(id).done).length;
   const stat = `<section class="statbar" aria-label="遊戲狀態">
     <div class="stat"><span class="stat-k">進度</span><b>${esc(fmt(U('dayLabel', '第 {n}/6 天'), { n: g.day }))}</b></div>
@@ -543,7 +590,7 @@ function viewResult() {
       <div class="score"><div><span>完成展區</span><b>${r.completed}<small>/ ${D.BOOTH_IDS.length}（目標 ${r.target}）</small></b></div>
         <div class="score-main"><span>共好指數</span><b>${r.harmony}</b></div>
         <div><span>建置支持</span><b>${r.supportCount}</b></div></div>
-      <p class="formula">共好指數 ＝ 完成展區 ${r.completed}×10 ＋ 支持 ${r.supportCount}×5 ＋ 未被障礙阻擋的貢獻 ${r.unblocked} 次</p>
+      <p class="formula">共好指數 ＝ 完成展區 ${r.completed}×10 ＋ 支持 ${r.supportCount}×5 ＋ 未被障礙擋住的貢獻 ${r.unblocked} 次</p>
       <div class="booth-strip" aria-label="展區結果">${D.BOOTHS.map(b => `<span class="chip ${g.booths[b.id].done ? 'ok' : 'no'}">${b.icon} ${esc(b.name)} ${g.booths[b.id].done ? '✔ 完成' : '尚未完成'}</span>`).join('')}</div>
       ${won ? '' : `<p class="lead">${esc(U('retry', '再挑戰一次'))}：多建置支持，先排除會影響隊員的障礙，下次會更順利。${unfinished.length ? '' : ''}</p>`}
     </section>
@@ -558,7 +605,14 @@ function viewResult() {
 }
 
 /* ============ 閒置對話框 ============ */
+function confirmDialog() {
+  return `<div class="overlay"><div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="cf-t" aria-describedby="cf-d">
+    <h2 id="cf-t">確定要回到首頁嗎？</h2>
+    <p id="cf-d">目前進度不會保留。</p>
+    <div class="row-actions center"><button class="btn btn-primary btn-xl" id="confirm-no" ${A('confirmNo')}>取消，繼續遊戲</button><button class="btn btn-danger btn-xl" ${A('confirmYes')}>確定回首頁</button></div></div></div>`;
+}
 function idleDialog() {
+  if (ui.confirm && !ui.idle) return confirmDialog();
   if (!ui.idle) return '';
   return `<div class="overlay"><div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="idle-t" aria-describedby="idle-d">
     <h2 id="idle-t">${esc(U('idlePrompt', '還有人在玩嗎？'))}</h2>
@@ -579,6 +633,7 @@ function render() {
   const f = ui.focus; ui.focus = null;
   let target = null;
   if (ui.idle) target = document.getElementById('idle-stay');
+  else if (ui.confirm) target = document.getElementById('confirm-no');
   else if (f === 'main') target = document.getElementById('page-title') || document.getElementById('main');
   else if (f) target = document.querySelector(f);
   if (!target && fk) target = document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
@@ -598,6 +653,7 @@ $app.addEventListener('click', (ev) => {
 });
 document.addEventListener('keydown', (ev) => {
   Audio.unlock();
+  if (ev.key === 'Escape' && ui.confirm) { actions.confirmNo(); return; }
   if (ev.key === 'Escape' && ui.view !== 'home' && !ui.idle && ['rules', 'roster', 'setup'].includes(ui.view)) actions.back();
 });
 
@@ -614,7 +670,7 @@ setInterval(() => {
     return;
   }
   if (ui.view !== 'home' && Date.now() - lastActive >= IDLE_MS) {
-    ui.idle = { left: IDLE_COUNT }; announce('還有人在玩嗎？10 秒後將回到首頁。'); render();
+    ui.confirm = false; ui.idle = { left: IDLE_COUNT }; announce('還有人在玩嗎？10 秒後將回到首頁。'); render();
   }
 }, 1000);
 // 測試用：window.__expoIdleNow() 立即觸發閒置提示

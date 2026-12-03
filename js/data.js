@@ -17,11 +17,11 @@ export const CONFIG = {
   bonusCapPerDay: 2,     // 每天最多套用幾個紅利（依建置順序，用不上的順延）
   restPoints: 2,         // 思妍休息
   gadgetPoints: 1,       // 子軒：指定天結束時
-  gadgetDays: [2, 6],
+  gadgetDays: [2, 4],
   detailCheckMax: 1,     // 家睿：每局最多幾次
   detailCheckFromDay: 1, // 家睿：第幾天起才能使用
   c14Left: 3,            // 若瑜：展區至少還缺幾個代幣
-  skillUses: { c01: 3, c02: 3, c03: 3, c04: 3, c05: 3, c06: 3, c09: 3, c11: 3, c12: 3, c14: 3, c16: 3, c17: 3, c18: 3 }, // 有「每局 N 次」上限的專長技
+  skillUses: { c01: 1, c02: 2, c03: 3, c04: 1, c05: 1, c06: 1, c09: 3, c11: 3, c12: 4, c14: 3, c16: 3, c17: 2, c18: 2 }, // 有「每局 N 次」上限的專長技
   c05Members: 3,         // 品妤：所在展區至少幾人才 +1
   c18Cap: 3,             // 采薇：凝聚團隊加成上限
 };
@@ -42,14 +42,14 @@ export const TOKENS = {
 };
 export const TOKEN_IDS = Object.keys(TOKENS);
 
-// 6 個展區各需 6 個代幣；6 種代幣在全部展區的總需求各為 6，避免某類能力天生較搶手。
+// 6 個展區各需 6–7 個代幣；6 種代幣在全部展區的總需求各為 6–7，避免某類能力天生較搶手。
 export const BOOTHS = [
   { id: 'gallery', name: '觸摸藝廊',   icon: '🎨', needs: { idea: 2, make: 2, sense: 1, care: 1 } },
-  { id: 'escape',  name: '互動解謎室', icon: '🗝️', needs: { logic: 3, idea: 1, talk: 1, care: 1 } },
-  { id: 'stage',   name: '舞台表演區', icon: '🎭', needs: { talk: 2, care: 2, idea: 1, sense: 1 } },
-  { id: 'lab',     name: '動手科學館', icon: '🔬', needs: { logic: 2, make: 2, sense: 2 } },
+  { id: 'escape',  name: '互動解謎室', icon: '🗝️', needs: { logic: 4, idea: 1, talk: 1, care: 1 } },
+  { id: 'stage',   name: '舞台表演區', icon: '🎭', needs: { talk: 2, care: 3, idea: 1, sense: 1 } },
+  { id: 'lab',     name: '動手科學館', icon: '🔬', needs: { logic: 2, make: 2, sense: 2, idea: 1 } },
   { id: 'cafe',    name: '共好咖啡站', icon: '☕', needs: { care: 2, make: 2, talk: 2 } },
-  { id: 'story',   name: '影像故事牆', icon: '🎞️', needs: { sense: 2, idea: 2, talk: 1, logic: 1 } },
+  { id: 'story',   name: '影像故事牆', icon: '🎞️', needs: { sense: 2, idea: 2, talk: 2, logic: 1 } },
 ];
 export const BOOTH_IDS = BOOTHS.map(b => b.id);
 export const BOOTH_BY_ID = Object.fromEntries(BOOTHS.map(b => [b.id, b]));
@@ -107,9 +107,9 @@ const RAW_CHARACTERS = [
   { id: 'c02', name: '阿晴', category: '視覺障礙', group: 3, abilities: { sense: 2, talk: 1 }, needs: ['visual', 'mobility'] },
   { id: 'c03', name: '小羽', category: '聽覺障礙', group: 3, abilities: { sense: 2, idea: 1 }, needs: ['audio'] },
   { id: 'c04', name: '承恩', category: '語言障礙', group: 3, abilities: { idea: 2, make: 1 }, needs: ['speech'] },
-  { id: 'c05', name: '品妤', category: '肢體障礙', group: 3, abilities: { logic: 2, talk: 1 }, needs: ['mobility'] },
+  { id: 'c05', name: '品妤', category: '肢體障礙', group: 3, abilities: { logic: 2, care: 1 }, needs: ['mobility'] },
   { id: 'c06', name: '宥廷', category: '腦性麻痺', group: 3, abilities: { idea: 1, talk: 1, care: 1 }, needs: ['mobility', 'speech'] },
-  { id: 'c07', name: '思妍', category: '身體病弱', group: 3, abilities: { logic: 1, care: 1, idea: 1 }, needs: ['stamina'] },
+  { id: 'c07', name: '思妍', category: '身體病弱', group: 3, abilities: { logic: 1, sense: 1, care: 1 }, needs: ['stamina'] },
   { id: 'c08', name: '柏翰', category: '情緒行為障礙', group: 3, abilities: { make: 2, idea: 1 }, needs: ['emotion', 'sensory'] },
   { id: 'c09', name: '語彤', category: '學習障礙', group: 3, abilities: { idea: 2, talk: 1 }, needs: ['text'] },
   { id: 'c10', name: '浩宇', category: '自閉症', group: 3, abilities: { logic: 2, sense: 1 }, needs: ['sensory', 'change'] },
