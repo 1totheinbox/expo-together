@@ -1,0 +1,18 @@
+# 相依套件
+node_modules/
+
+# 作業系統與編輯器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 日誌與環境變數
+*.log
+.env
+.env.*
+
+# 暫存截圖與輸出
+screenshots/
+tmp/
+.tmp/
